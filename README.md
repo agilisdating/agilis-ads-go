@@ -1,9 +1,21 @@
 # Agilis Advertising API for Go
 
-The official Go client for the [Agilis Advertising REST API](https://www.agilis.dating/api-doc): create and manage Offers, publish Events, and receive webhooks.
+The official Go library for the Agilis Advertising API, by Agilis Dating Ltd. It lets approved businesses and agencies create and manage local Offers and Events, estimate prices, read aggregated results and receive webhooks. The API gives no access to member profiles, messages or any information that identifies a member.
 
-- Go 1.22 or later
-- Standard library only
+- Source: https://github.com/agilisdating/agilis-ads-go
+- Developer hub: https://www.agilis.dating/business/developers
+- SDKs: https://www.agilis.dating/business/developers/sdks
+- MCP server for AI assistants: https://www.agilis.dating/business/developers/mcp
+- API reference: https://www.agilis.dating/api-doc ([Markdown](https://www.agilis.dating/api-doc.md), [OpenAPI](https://www.agilis.dating/openapi.json), [AsyncAPI for webhooks](https://www.agilis.dating/asyncapi.json))
+- Change log: [CHANGELOG.md](CHANGELOG.md), and the API change log at https://www.agilis.dating/api-doc/changelog
+- Licence: [MIT](LICENSE)
+- Support: help@agilis.dating
+- Status: https://status.agilis.dating
+
+## Requirements
+
+- Go 1.22 or later. The CI tests Go 1.22 and the two latest Go releases.
+- Standard library only: no other dependencies.
 
 ## Install
 
@@ -15,7 +27,7 @@ go get github.com/agilisdating/agilis-ads-go
 import agilisads "github.com/agilisdating/agilis-ads-go"
 ```
 
-## Quick start in Test mode
+## Quick start (Test mode)
 
 Create a Test key in the Ad Portal (**Manage API Keys**, in Test mode). Test Offers and Events are never shown to members and nothing is charged.
 
@@ -36,17 +48,78 @@ func main() {
 		log.Fatal("use a Test key")
 	}
 
-	categories, err := client.Categories.List(context.Background())
+	ctx := context.Background()
+
+	categories, err := client.Categories.List(ctx)
 	if err != nil {
 		log.Fatal(err)
 	}
 	for _, c := range categories.Categories {
 		fmt.Println(c.CategoryID, c.CategoryName)
 	}
+
+	offers, err := client.Offers.List(ctx, &agilisads.ListOffersParams{Limit: 5})
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, o := range offers.Data {
+		fmt.Println(o.OfferID, o.Title, o.OfferStatus)
+	}
 }
 ```
 
-More in [`examples/`](examples): a Test-mode script and a webhook receiver.
+The CI makes these same calls with a Test key on every pull request. More in [`examples/`](examples): a Test-mode script and a webhook receiver.
+
+## Live mode
+
+With a Live key (`pk_live_`) changes are real: members see your Offers and Events, and creating an Offer or publishing an Event is paid from the balance of the person who owns the API key. The Organisation balance in the Ad Portal is everyone's balances added together, not a shared wallet. Card payment is available for Offers only, through a payment link sent by email (`agilisads.PaymentMethodLink`).
+
+`client.Mode()` tells you which mode the key is in, so a script can refuse to run against Live:
+
+```go
+if client.Mode() == agilisads.ModeLive {
+	log.Fatal("this script only runs in Test mode")
+}
+```
+
+## Errors
+
+Every API error unwraps to `*agilisads.AgilisError`, which carries `StatusCode`, `ReturnCode`, `Message`, `Body`, `Data` (the parsed body) and `Header`. Check for a specific kind with `errors.As`:
+
+| Type | When |
+|---|---|
+| `*AuthenticationError` | 401 |
+| `*PermissionError` | 403 |
+| `*NotFoundError` | 404 |
+| `*ConflictError` | 409 |
+| `*InvalidRequestError` | 400, 422, and a refusal that arrives as HTTP 200 with a `return_code` starting with `E` |
+| `*RateLimitError` | 429, with `RetryAfter` |
+| `*APIError` | 5xx and anything else |
+| `*ConnectionError` | no response (`Err` holds the cause) |
+| `*SignatureVerificationError` | `ConstructEvent`, with `Reason` |
+
+```go
+_, err := client.Offers.Create(ctx, params)
+var invalid *agilisads.InvalidRequestError
+if errors.As(err, &invalid) && invalid.ReturnCode == "E3" {
+	// the balance is too low: top up and retry with the same IdempotencyKey
+}
+```
+
+Some refusals come as HTTP 200 with an `E` code (for example `E3`, balance too low): these are `*InvalidRequestError` with `StatusCode` 200. `S1` and `S2` are both success.
+
+## Other SDKs and the MCP server
+
+The same API in other languages:
+
+- Node.js and TypeScript: [agilis-ads-node](https://github.com/agilisdating/agilis-ads-node) (npm `@agilisdating/ads`)
+- Python: [agilis-ads-python](https://github.com/agilisdating/agilis-ads-python) (PyPI `agilis-ads`)
+- PHP: [agilis-ads-php](https://github.com/agilisdating/agilis-ads-php) (Packagist `agilisdating/agilis-ads`)
+- .NET: [agilis-ads-dotnet](https://github.com/agilisdating/agilis-ads-dotnet) (NuGet `Agilis.Ads`)
+- Java: [agilis-ads-java](https://github.com/agilisdating/agilis-ads-java) (Maven Central `dating.agilis:agilis-ads`)
+- Ruby: [agilis-ads-ruby](https://github.com/agilisdating/agilis-ads-ruby) (RubyGems `agilis-ads`)
+
+To work with your Offers and Events from an AI assistant instead, connect the MCP server: https://www.agilis.dating/business/developers/mcp
 
 ## The client
 
@@ -76,6 +149,7 @@ Every method takes a `context.Context`, then any path parameters, then a paramet
 | | `Create(ctx, *CreateOfferParams)` | `POST /offers` |
 | | `List(ctx, *ListOffersParams)` | `GET /offers` |
 | | `ListAutoPaging(ctx, *ListOffersParams)` | every page of `GET /offers` |
+| | `Get(ctx, offerID)` | `GET /offers/{offer_id}` |
 | | `Pause(ctx, offerID)` | `POST /offers/{offer_id}/pause` |
 | | `Resume(ctx, offerID)` | `POST /offers/{offer_id}/resume` |
 | | `Analytics(ctx, offerID, *AnalyticsParams)` | `GET /offers/{offer_id}/analytics` |
@@ -135,6 +209,36 @@ An image can be `FileFromPath(path)`, `FileFromBytes(name, data)` or `FileFromRe
 
 Array fields are sent as repeated `location[]`, `gender[]` and `interests[]` parts, and an Event crop as `crop[x]`, `crop[y]` and `crop[w]`.
 
+### Reading an Offer and its results
+
+```go
+offer, err := client.Offers.Get(ctx, 45)
+if err != nil {
+	log.Fatal(err) // a *NotFoundError for an Offer of another account or the other mode
+}
+fmt.Println(offer.Title, offer.OfferStatus)
+
+results, err := client.Offers.Analytics(ctx, 45, &agilisads.AnalyticsParams{Interval: agilisads.Interval30Days})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(results.Metrics.Views, results.Metrics.Clicks)
+for _, day := range results.ByDay { // one entry per day, in results.TimeZone
+	fmt.Println(day.Date, day.Views, day.Clicks)
+}
+if d := results.Demographics; d != nil {
+	for _, g := range d.Views.Groups {
+		if g.Hidden { // fewer than d.MinGroupSize: the count is never sent
+			fmt.Println(g.AgeGroup, g.Gender, "hidden")
+			continue
+		}
+		fmt.Println(g.AgeGroup, g.Gender, *g.Count)
+	}
+}
+```
+
+`Get` returns the same fields as an item of `List`. In `Demographics`, a group's `Count` is a `*int64`: `nil` when the group is hidden to protect members, and a pointer to `0` for a group with no views or clicks. Agilis does not know whether a click led to a sale, a booking or a visit.
+
 ### Responses
 
 Each method returns a typed struct. Every response embeds `agilisads.Response`:
@@ -164,39 +268,13 @@ if err := it.Err(); err != nil {
 }
 ```
 
-## Idempotency and retries
+## Idempotency, dry runs and retries
 
 - `Offers.Create` and `Events.Publish` send an `Idempotency-Key`: yours (`IdempotencyKey`) or a random UUID v4, generated once per call and reused on every retry. The response's `IdempotencyKey` is the key that was sent.
 - `DryRun: true` on `Offers.Create` and `Events.Publish`, and `&agilisads.DeleteParams{DryRun: true}` on `Offers.Delete`, `Events.Delete` and `Events.Cancel`, send `dry_run=true`: nothing is created, changed or charged.
 - **Retried** (up to `WithMaxRetries`, default 2): connection errors and timeouts; HTTP 429; and HTTP 500, 502, 503 and 504 for `GET` and `DELETE`, and for a `POST` that carries an Idempotency-Key.
 - **Not retried:** other `POST` and `PATCH` requests on a 5xx, because the change may have happened.
 - **The wait:** `Retry-After` when the API sends it; otherwise 0.5 s × 2^attempt with ±25% jitter, at most 8 s. A cancelled context stops the retries.
-
-## Errors
-
-Every API error unwraps to `*agilisads.AgilisError`, which carries `StatusCode`, `ReturnCode`, `Message`, `Body`, `Data` (the parsed body) and `Header`. Check for a specific kind with `errors.As`:
-
-| Type | When |
-|---|---|
-| `*AuthenticationError` | 401 |
-| `*PermissionError` | 403 |
-| `*NotFoundError` | 404 |
-| `*ConflictError` | 409 |
-| `*InvalidRequestError` | 400, 422, and a refusal that arrives as HTTP 200 with a `return_code` starting with `E` |
-| `*RateLimitError` | 429, with `RetryAfter` |
-| `*APIError` | 5xx and anything else |
-| `*ConnectionError` | no response (`Err` holds the cause) |
-| `*SignatureVerificationError` | `ConstructEvent`, with `Reason` |
-
-```go
-_, err := client.Offers.Create(ctx, params)
-var invalid *agilisads.InvalidRequestError
-if errors.As(err, &invalid) && invalid.ReturnCode == "E3" {
-	// the balance is too low: top up and retry with the same IdempotencyKey
-}
-```
-
-Some refusals come as HTTP 200 with an `E` code (for example `E3`, balance too low): these are `*InvalidRequestError` with `StatusCode` 200. `S1` and `S2` are both success.
 
 ## Webhooks
 
@@ -228,7 +306,7 @@ http.HandleFunc("/agilis/webhooks", func(w http.ResponseWriter, r *http.Request)
 - Options: `agilisads.WithTolerance(d)` (default 5 minutes) and `agilisads.WithNow(f)`. `VerifySignature` checks without decoding.
 - Use `event.ID` to ignore repeats and `event.Created` to order events.
 
-## Tests
+## Development
 
 ```sh
 go test -race ./...
@@ -240,13 +318,10 @@ The Test-mode run uses a Test key and creates nothing that lasts: it reads, and 
 AGILIS_TEST_API_KEY=pk_test_... go test -tags integration -run Integration ./...
 ```
 
-## Links
+## Security
 
-- [API reference](https://www.agilis.dating/api-doc) ([Markdown](https://www.agilis.dating/api-doc.md))
-- [OpenAPI document](https://www.agilis.dating/openapi.json)
-- [AsyncAPI document](https://www.agilis.dating/asyncapi.json) (webhooks)
-- [agilis-ads-api](https://github.com/agilisdating/agilis-ads-api)
+To report a security problem, or if a key has been exposed, see [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). To report a security problem, see [SECURITY.md](SECURITY.md).
+MIT. See [LICENSE](LICENSE).

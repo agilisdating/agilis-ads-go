@@ -20,7 +20,8 @@ const (
 	// PaymentMethodLink sends a Stripe payment link by email (Offers only).
 	PaymentMethodLink = "E"
 
-	// PaymentMethodBalance deducts the price from the balance of the mode.
+	// PaymentMethodBalance deducts the price from the balance, in the key's
+	// mode, of the person who owns the API key.
 	PaymentMethodBalance = "B"
 )
 
@@ -278,6 +279,24 @@ func (s *OffersService) List(ctx context.Context, params *ListOffersParams) (*Of
 	return out, nil
 }
 
+// OfferDetails is the response of Offers.Get: one Offer, with the same
+// fields as an item of Offers.List.
+type OfferDetails struct {
+	Response
+	Offer
+}
+
+// Get returns one Offer in the key's mode (GET /offers/{offer_id}). An Offer
+// that does not exist, belongs to another account, is in the other mode or was
+// deleted gives a *NotFoundError.
+func (s *OffersService) Get(ctx context.Context, offerID int64) (*OfferDetails, error) {
+	out := &OfferDetails{}
+	if err := s.client.do(ctx, &request{method: http.MethodGet, path: "/offers/" + pathInt(offerID)}, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ListAutoPaging returns an iterator over every Offer, following next_cursor
 // until has_more is false.
 func (s *OffersService) ListAutoPaging(ctx context.Context, params *ListOffersParams) *Iter[Offer] {
@@ -336,6 +355,65 @@ type OfferMetrics struct {
 	Clicks int64 `json:"clicks"`
 }
 
+// OfferDay is one day of an Offer's figures, in the analytics time zone.
+type OfferDay struct {
+	// Date is the day, YYYY-MM-DD, in OfferAnalytics.TimeZone.
+	Date   string `json:"date"`
+	Views  int64  `json:"views"`
+	Clicks int64  `json:"clicks"`
+}
+
+// AudienceGroup is one age group and gender of an AudienceSplit.
+type AudienceGroup struct {
+	// AgeGroup is 18-24, 25-34, 35-44, 45-54, 55-64 or 65+.
+	AgeGroup string `json:"age_group"`
+
+	// Gender is Female, Male or Non-binary.
+	Gender string `json:"gender"`
+
+	// Count is the views (or clicks) from members in this group. It is nil
+	// when the group is hidden: the number is never sent.
+	Count *int64 `json:"count"`
+
+	// Hidden is true when the group had too few views (or clicks) to show.
+	Hidden bool `json:"hidden"`
+}
+
+// AudienceGenderTotal is one gender's total over the groups shown.
+type AudienceGenderTotal struct {
+	Gender string `json:"gender"`
+	Count  int64  `json:"count"`
+}
+
+// AudienceSplit is the split of an Offer's views, or of its clicks, by age
+// group and gender.
+type AudienceSplit struct {
+	// Total is the total over the groups shown. It is usually lower than the
+	// metrics: members whose age or gender isn't known, and hidden groups,
+	// are counted in the metrics but in no group.
+	Total int64 `json:"total"`
+
+	// HasHiddenGroups is true when at least one group is hidden.
+	HasHiddenGroups bool `json:"has_hidden_groups"`
+
+	// ByGender is each gender's total over the groups shown. Hidden groups
+	// are left out.
+	ByGender []AudienceGenderTotal `json:"by_gender"`
+
+	// Groups holds every age group and gender, always 18 entries in the same
+	// order.
+	Groups []AudienceGroup `json:"groups"`
+}
+
+// OfferDemographics are an Offer's views and clicks by age group and gender.
+// To protect members, a group smaller than MinGroupSize is hidden.
+type OfferDemographics struct {
+	// MinGroupSize is the smallest group that is shown.
+	MinGroupSize int64         `json:"min_group_size"`
+	Views        AudienceSplit `json:"views"`
+	Clicks       AudienceSplit `json:"clicks"`
+}
+
 // OfferAnalytics is the response of Offers.Analytics.
 type OfferAnalytics struct {
 	Response
@@ -345,9 +423,22 @@ type OfferAnalytics struct {
 	EndDatetime   string       `json:"end_datetime"`
 	Status        string       `json:"status"`
 	Metrics       OfferMetrics `json:"metrics"`
+
+	// TimeZone is the time zone the days in ByDay are in: the time zone of
+	// the account that owns the API key.
+	TimeZone string `json:"time_zone"`
+
+	// ByDay holds one entry per calendar day the period touches, oldest
+	// first, ending today. The entries add up to Metrics.
+	ByDay []OfferDay `json:"by_day"`
+
+	// Demographics is the split by age group and gender. It is nil when the
+	// response does not include it.
+	Demographics *OfferDemographics `json:"demographics"`
 }
 
-// Analytics returns an Offer's figures over an interval
+// Analytics returns an Offer's figures over an interval: the totals, the
+// figures for each day, and the split by age group and gender
 // (GET /offers/{offer_id}/analytics).
 func (s *OffersService) Analytics(ctx context.Context, offerID int64, params *AnalyticsParams) (*OfferAnalytics, error) {
 	if params == nil {

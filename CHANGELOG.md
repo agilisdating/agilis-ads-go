@@ -4,6 +4,18 @@ All notable changes to this module are listed here. Versions follow [Semantic Ve
 
 ## Unreleased
 
+## 0.2.0 (29 November 2026)
+
+### Added
+
+- `Offers.Get(ctx, offerID)` reads one Offer by its id (`GET /offers/{offer_id}`), returning `*OfferDetails` with the same fields as an item of `Offers.List`. An Offer of another account or of the other mode gives a `*NotFoundError`.
+- `Offers.Analytics` now returns `TimeZone`, `ByDay` (views and clicks for each day of the period) and `Demographics` (views and clicks by age group and gender). A hidden group's `Count` is `nil`.
+
+### Changed
+
+- The README follows the same layout as the other Agilis Advertising SDKs, with links to the developer hub, the SDKs page and the MCP server, and a Live mode section.
+- Doc comments say that Live changes are paid from the balance of the person who owns the API key.
+
 ## 0.1.0 (23 November 2026)
 
 ### Added
