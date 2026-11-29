@@ -25,7 +25,7 @@ import (
 )
 
 // Version is the version of this module.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // DefaultBaseURL is the address of the Agilis Advertising API.
 const DefaultBaseURL = "https://ads.agilis.dating"

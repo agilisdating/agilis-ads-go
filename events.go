@@ -274,7 +274,8 @@ type PublishedEvent struct {
 	IdempotencyKey string `json:"-"`
 }
 
-// Publish publishes an Event, paid from the balance (POST /events).
+// Publish publishes an Event (POST /events). In Live mode it is paid from the
+// balance of the person who owns the API key.
 func (s *EventsService) Publish(ctx context.Context, params *PublishEventParams) (*PublishedEvent, error) {
 	if params == nil {
 		return nil, errNilParams

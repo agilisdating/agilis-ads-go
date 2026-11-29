@@ -184,3 +184,81 @@ func TestIntegrationDryRuns(t *testing.T) {
 		t.Fatalf("event dry run: %v", err)
 	}
 }
+
+// TestIntegrationQuickStart makes the README's quick-start calls.
+func TestIntegrationQuickStart(t *testing.T) {
+	c := integrationClient(t)
+	ctx := context.Background()
+
+	categories, err := c.Categories.List(ctx)
+	if err != nil {
+		t.Fatalf("categories: %v", err)
+	}
+	t.Logf("categories: %d", len(categories.Categories))
+
+	offers, err := c.Offers.List(ctx, &agilisads.ListOffersParams{Limit: 5})
+	if err != nil {
+		t.Fatalf("offers: %v", err)
+	}
+	t.Logf("offers on the first page: %d", len(offers.Data))
+}
+
+func TestIntegrationOfferGetAndAnalytics(t *testing.T) {
+	c := integrationClient(t)
+	ctx := context.Background()
+
+	offers, err := c.Offers.List(ctx, &agilisads.ListOffersParams{Limit: 1})
+	if err != nil {
+		t.Fatalf("offers: %v", err)
+	}
+	if len(offers.Data) == 0 {
+		t.Skip("this Test key has no Offers, so there is none to read back")
+	}
+	first := offers.Data[0]
+
+	offer, err := c.Offers.Get(ctx, first.OfferID)
+	if err != nil {
+		t.Fatalf("offers.get: %v", err)
+	}
+	if offer.OfferID != first.OfferID || offer.OfferStatus == "" {
+		t.Errorf("offers.get returned offer %d with status %q, want offer %d", offer.OfferID, offer.OfferStatus, first.OfferID)
+	}
+
+	a, err := c.Offers.Analytics(ctx, first.OfferID, &agilisads.AnalyticsParams{Interval: agilisads.IntervalAll})
+	if err != nil {
+		t.Fatalf("offers.analytics: %v", err)
+	}
+	if a.TimeZone == "" {
+		t.Error("analytics: no time_zone")
+	}
+	var views, clicks int64
+	for _, d := range a.ByDay {
+		views += d.Views
+		clicks += d.Clicks
+	}
+	if len(a.ByDay) > 0 && (views != a.Metrics.Views || clicks != a.Metrics.Clicks) {
+		t.Errorf("by_day adds up to %d views and %d clicks, metrics say %d and %d", views, clicks, a.Metrics.Views, a.Metrics.Clicks)
+	}
+	if a.Demographics == nil {
+		t.Fatal("analytics: no demographics")
+	}
+	for _, split := range []agilisads.AudienceSplit{a.Demographics.Views, a.Demographics.Clicks} {
+		if len(split.Groups) != 18 {
+			t.Errorf("demographics: %d groups, want 18", len(split.Groups))
+		}
+		for _, g := range split.Groups {
+			if g.Hidden != (g.Count == nil) {
+				t.Errorf("group %s %s: hidden %v with count %v", g.AgeGroup, g.Gender, g.Hidden, g.Count)
+			}
+		}
+	}
+}
+
+func TestIntegrationOfferGetNotFound(t *testing.T) {
+	c := integrationClient(t)
+	_, err := c.Offers.Get(context.Background(), 999999999999)
+	var nf *agilisads.NotFoundError
+	if !errors.As(err, &nf) {
+		t.Fatalf("offers.get of an unknown id: %v, want a *NotFoundError", err)
+	}
+}

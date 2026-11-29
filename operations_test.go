@@ -2,6 +2,7 @@ package agilisads
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"regexp"
 	"strings"
@@ -71,6 +72,12 @@ func TestSimpleGets(t *testing.T) {
 				}
 				return ev.Type + " " + pathInt(o.OfferID) + " " + ev.Deliveries[0].Status
 			}},
+		{"offers.get", "/offers/45", `{"offer_id":45,"title":"20% off summer sale","category":"Retail","advertised_name":null,"button_preset":"claim_offer","button_text":null,"latitude":51.5074,"longitude":-0.1278,"radius":10,"gender":["Male","Female"],"interests":[{"interest_id":3,"interest_name":"Cooking"}],"offer_status":"Active","status":"enabled"}`,
+			func(c *Client) (any, error) { return c.Offers.Get(ctx, 45) },
+			func(v any) string {
+				o := v.(*OfferDetails)
+				return pathInt(o.OfferID) + " " + o.OfferStatus + " " + o.Interests[0].InterestName + " " + string(o.Field("status"))
+			}},
 		{"events.get", "/events/3104", `{"event_id":3104,"title":"Salsa","category":{"category_id":9,"category_name":"Classes"},"attendees":"10-25","can_manage":true,"listing_price":10,"image_master":{"width":2400,"height":1800,"crop":{"x":0,"y":225,"w":2400,"h":1350},"url":null},"history":[{"action":"published","channel":"api","details":{"environment":1},"at":"2027-09-20T10:00:00Z"}]}`,
 			func(c *Client) (any, error) { return c.Events.Get(ctx, 3104) },
 			func(v any) string {
@@ -87,6 +94,7 @@ func TestSimpleGets(t *testing.T) {
 		"webhookEndpoints.list": "we_1",
 		"webhookEndpoints.get":  "Orders",
 		"webhookEvents.get":     "offer.started 45 succeeded",
+		"offers.get":            "45 Active Cooking \"enabled\"",
 		"events.get":            "Salsa 10-25 published 1350",
 	}
 	for _, tc := range cases {
@@ -301,6 +309,7 @@ func TestOfferActions(t *testing.T) {
 func TestAnalyticsDecoding(t *testing.T) {
 	f := newFakeAPI(t,
 		reply{Body: `{"offer_id":45,"interval":"7d","status":"Active","metrics":{"views":1200,"clicks":88}}`},
+		reply{Body: offerAnalyticsWithDemographics},
 		reply{Body: `{"event_id":3104,"interval":"30d","status":"Scheduled","metrics":{"clicks":188,"attendees":"26-50","invites_sent":"26-50","invites_accepted":0},"as_of":null}`},
 	)
 	c, _ := newTestClient(t, f)
@@ -309,6 +318,9 @@ func TestAnalyticsDecoding(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantEqual(t, "views", oa.Metrics.Views, int64(1200))
+	if oa.ByDay != nil || oa.Demographics != nil {
+		t.Error("a response without by_day and demographics should leave them nil")
+	}
 	ea, err := c.Events.Analytics(context.Background(), 3104, &AnalyticsParams{Interval: Interval30Days})
 	if err != nil {
 		t.Fatal(err)
@@ -319,6 +331,64 @@ func TestAnalyticsDecoding(t *testing.T) {
 	if ea.AsOf != nil {
 		t.Error("as_of should be nil")
 	}
+}
+
+const offerAnalyticsWithDemographics = `{"offer_id":45,"interval":"7d","start_datetime":"2027-07-10T08:00:00Z","end_datetime":"2027-07-24T20:30:00Z","status":"Active","metrics":{"views":40,"clicks":6},` +
+	`"time_zone":"Europe/London","by_day":[{"date":"2027-07-15","views":0,"clicks":0},{"date":"2027-07-16","views":40,"clicks":6}],` +
+	`"demographics":{"min_group_size":5,` +
+	`"views":{"total":32,"has_hidden_groups":true,"by_gender":[{"gender":"Female","count":20},{"gender":"Male","count":12}],` +
+	`"groups":[{"age_group":"18-24","gender":"Female","count":20,"hidden":false},{"age_group":"18-24","gender":"Male","count":12,"hidden":false},{"age_group":"18-24","gender":"Non-binary","count":null,"hidden":true},{"age_group":"25-34","gender":"Female","count":0,"hidden":false}]},` +
+	`"clicks":{"total":5,"has_hidden_groups":true,"by_gender":[{"gender":"Female","count":5}],` +
+	`"groups":[{"age_group":"18-24","gender":"Female","count":5,"hidden":false},{"age_group":"18-24","gender":"Male","count":null,"hidden":true}]}}}`
+
+func TestOfferAnalyticsByDayAndDemographics(t *testing.T) {
+	f := newFakeAPI(t, reply{Body: offerAnalyticsWithDemographics})
+	c, _ := newTestClient(t, f)
+	oa, err := c.Offers.Analytics(context.Background(), 45, &AnalyticsParams{Interval: Interval7Days})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEqual(t, "time_zone", oa.TimeZone, "Europe/London")
+	wantEqual(t, "by_day entries", len(oa.ByDay), 2)
+	wantEqual(t, "by_day[1].date", oa.ByDay[1].Date, "2027-07-16")
+	wantEqual(t, "by_day[1].views", oa.ByDay[1].Views, int64(40))
+	wantEqual(t, "by_day[1].clicks", oa.ByDay[1].Clicks, int64(6))
+	d := oa.Demographics
+	if d == nil {
+		t.Fatal("demographics missing")
+	}
+	wantEqual(t, "min_group_size", d.MinGroupSize, int64(5))
+	wantEqual(t, "views.total", d.Views.Total, int64(32))
+	wantEqual(t, "views.has_hidden_groups", d.Views.HasHiddenGroups, true)
+	wantEqual(t, "views.by_gender[1]", d.Views.ByGender[1].Gender+" "+pathInt(d.Views.ByGender[1].Count), "Male 12")
+	shown := d.Views.Groups[0]
+	if shown.Count == nil || *shown.Count != 20 || shown.Hidden {
+		t.Errorf("shown group = %+v", shown)
+	}
+	hidden := d.Views.Groups[2]
+	wantEqual(t, "hidden group", hidden.AgeGroup+" "+hidden.Gender, "18-24 Non-binary")
+	if hidden.Count != nil || !hidden.Hidden {
+		t.Errorf("hidden group = %+v, want a nil count", hidden)
+	}
+	zero := d.Views.Groups[3]
+	if zero.Count == nil || *zero.Count != 0 || zero.Hidden {
+		t.Errorf("a group of 0 should be shown as 0, got %+v", zero)
+	}
+	if d.Clicks.Groups[1].Count != nil {
+		t.Error("the hidden clicks group should have a nil count")
+	}
+}
+
+func TestOffersGetNotFound(t *testing.T) {
+	f := newFakeAPI(t, reply{Status: 404, Body: `{"return_code":"E1","message":"Offer not found"}`})
+	c, _ := newTestClient(t, f)
+	_, err := c.Offers.Get(context.Background(), 999)
+	var nf *NotFoundError
+	if !errors.As(err, &nf) {
+		t.Fatalf("err = %v, want a *NotFoundError", err)
+	}
+	wantEqual(t, "return_code", nf.ReturnCode, "E1")
+	wantEqual(t, "path", f.last().Path, "/offers/999")
 }
 
 func TestEventsPreview(t *testing.T) {
