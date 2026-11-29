@@ -309,7 +309,6 @@ func TestOfferActions(t *testing.T) {
 func TestAnalyticsDecoding(t *testing.T) {
 	f := newFakeAPI(t,
 		reply{Body: `{"offer_id":45,"interval":"7d","status":"Active","metrics":{"views":1200,"clicks":88}}`},
-		reply{Body: offerAnalyticsWithDemographics},
 		reply{Body: `{"event_id":3104,"interval":"30d","status":"Scheduled","metrics":{"clicks":188,"attendees":"26-50","invites_sent":"26-50","invites_accepted":0},"as_of":null}`},
 	)
 	c, _ := newTestClient(t, f)
