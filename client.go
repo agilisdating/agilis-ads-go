@@ -143,6 +143,7 @@ type Client struct {
 	EventCategories  *EventCategoriesService
 	EventCurrencies  *EventCurrenciesService
 	EventConfig      *EventConfigService
+	Balance          *BalanceService
 	Events           *EventsService
 	WebhookEndpoints *WebhookEndpointsService
 	WebhookEvents    *WebhookEventsService
@@ -176,6 +177,7 @@ func NewClient(apiKey string, opts ...Option) *Client {
 	c.EventCategories = &EventCategoriesService{client: c}
 	c.EventCurrencies = &EventCurrenciesService{client: c}
 	c.EventConfig = &EventConfigService{client: c}
+	c.Balance = &BalanceService{client: c}
 	c.Events = &EventsService{client: c}
 	c.WebhookEndpoints = &WebhookEndpointsService{client: c}
 	c.WebhookEvents = &WebhookEventsService{client: c}
