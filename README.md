@@ -157,6 +157,7 @@ Every method takes a `context.Context`, then any path parameters, then a paramet
 | `client.EventCategories` | `List(ctx)` | `GET /event-categories` |
 | `client.EventCurrencies` | `List(ctx)` | `GET /event-currencies` |
 | `client.EventConfig` | `Get(ctx)` | `GET /event-config` |
+| `client.Balance` | `AddTestFunds(ctx)` | `POST /balance/test-funds` (Test keys only) |
 | `client.Events` | `Preview(ctx, *PreviewEventParams)` | `POST /events/preview` |
 | | `Publish(ctx, *PublishEventParams)` | `POST /events` |
 | | `List(ctx, *ListEventsParams)` | `GET /events` |
@@ -179,6 +180,8 @@ Every method takes a `context.Context`, then any path parameters, then a paramet
 | | `Get(ctx, webhookEventID)` | `GET /webhook-events/{webhook_event_id}` |
 | | `Resend(ctx, webhookEventID, *ResendWebhookEventParams)` | `POST /webhook-events/{webhook_event_id}/resend` |
 | package | `ConstructEvent(payload, header, secret, ...WebhookOption)` | verifies a received webhook |
+
+**Test mode:** `client.Balance.AddTestFunds(ctx)` adds free test funds to your Test balance, with a Test key only; nothing is charged, and a Live key gets a 403 `E1` error (`*PermissionError`).
 
 The field names and rules are those of the [API reference](https://www.agilis.dating/api-doc).
 

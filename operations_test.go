@@ -640,6 +640,51 @@ func TestWebhookEventsList(t *testing.T) {
 	wantEqual(t, "extra", string(res.Data[0].Data.Fields["extra"]), "true")
 }
 
+func TestBalanceAddTestFunds(t *testing.T) {
+	f := newFakeAPI(t, reply{Body: `{"return_code":"S1","amount_added":100,"currency":"GBP","balance":2391.22,"organisation_balance":2391.22,"message":"Test funds added. Nothing was charged."}`})
+	c, _ := newTestClient(t, f)
+	res, err := c.Balance.AddTestFunds(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := f.last()
+	wantEqual(t, "requests", len(f.all()), 1)
+	wantEqual(t, "method", rec.Method, "POST")
+	wantEqual(t, "path", rec.Path, "/balance/test-funds")
+	wantEqual(t, "query", rec.Query, "")
+	wantEqual(t, "body", len(rec.Body), 0)
+	wantEqual(t, "Idempotency-Key", rec.Header.Get("Idempotency-Key"), "")
+	wantEqual(t, "x-api-key", rec.Header.Get("x-api-key"), testKey)
+	wantEqual(t, "return_code", res.ReturnCode, "S1")
+	wantEqual(t, "amount_added", res.AmountAdded, 100.0)
+	wantEqual(t, "currency", res.Currency, "GBP")
+	wantEqual(t, "balance", res.Balance, 2391.22)
+	wantEqual(t, "organisation_balance", res.OrganisationBalance, 2391.22)
+	wantEqual(t, "message", res.Message, "Test funds added. Nothing was charged.")
+	wantEqual(t, "status", res.StatusCode, 200)
+}
+
+func TestBalanceAddTestFundsLiveKey(t *testing.T) {
+	const message = "Test funds can only be added with a Test key. Live balances are topped up in the Ad Portal."
+	f := newFakeAPI(t, reply{Status: 403, Body: `{"return_code":"E1","message":"` + message + `"}`})
+	c := NewClient("pk_live_0123456789abcdef", WithBaseURL(f.server.URL), WithMaxRetries(0))
+	res, err := c.Balance.AddTestFunds(context.Background())
+	if res != nil {
+		t.Errorf("result = %+v, want nil", res)
+	}
+	var pe *PermissionError
+	if !errors.As(err, &pe) {
+		t.Fatalf("err = %T %v, want *PermissionError", err, err)
+	}
+	wantEqual(t, "status", pe.StatusCode, 403)
+	wantEqual(t, "return_code", pe.ReturnCode, "E1")
+	wantEqual(t, "message", pe.Message, message)
+	wantEqual(t, "requests", len(f.all()), 1)
+	rec := f.last()
+	wantEqual(t, "method", rec.Method, "POST")
+	wantEqual(t, "path", rec.Path, "/balance/test-funds")
+}
+
 func TestNilParams(t *testing.T) {
 	c := NewClient(testKey)
 	ctx := context.Background()
