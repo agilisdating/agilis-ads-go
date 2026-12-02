@@ -4,6 +4,8 @@ All notable changes to this module are listed here. Versions follow [Semantic Ve
 
 ## Unreleased
 
+## 0.3.0 (2 December 2026)
+
 ### Added
 
 - Add test funds to your Test balance (`POST /balance/test-funds`): `Balance.AddTestFunds(ctx)` returns a `*TestFundsResult`.
